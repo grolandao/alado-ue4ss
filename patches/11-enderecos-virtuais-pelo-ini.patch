@@ -1,0 +1,117 @@
+Correção 11: funções virtuais corrigíveis pelo UE4SS_Addresses.ini
+
+Sintoma: o gancho EngineTick era instalado na função errada.
+
+Causa: o UEngine tem uma vtable diferente no Linux; a correção 3 não basta para ele (o Tick calculado ficava uma
+  posição antes do real).
+
+Solução: chaves "Classe::Função" no .ini substituem o endereço calculado, e o log mostra os dois.
+
+diff --git a/deps/first/Unreal/src/UnrealInitializer.cpp b/deps/first/Unreal/src/UnrealInitializer.cpp
+index 5c2f68f53f..b6542ff735 100644
+--- a/deps/first/Unreal/src/UnrealInitializer.cpp
++++ b/deps/first/Unreal/src/UnrealInitializer.cpp
+@@ -28,6 +28,49 @@
+ #include <Unreal/ClassListener.hpp>
+ #include <Unreal/UGameViewportClient.hpp>
+ #include <Zydis/Zydis.h>
++#ifdef __linux__
++#include <dlfcn.h>
++#include <filesystem>
++#include <fstream>
++#include <string>
++#include <unordered_map>
++// [alado] Correções de endereços de funções virtuais (UE4SS_Addresses.ini ao lado da lib).
++// As tabelas de vtable do UEPseudo são do MSVC; algumas classes (ex.: UEngine) têm layout diferente
++// no Itanium. Chaves "Classe::Função" (ex.: UEngine::Tick = 0xa3c8800) substituem o endereço calculado.
++static void* alado_virtual_override(const char* key, void* computed)
++{
++    static const std::unordered_map<std::string, uintptr_t> overrides = [] {
++        std::unordered_map<std::string, uintptr_t> m;
++        Dl_info di{};
++        if (dladdr(reinterpret_cast<void*>(&alado_virtual_override), &di) && di.dli_fname)
++        {
++            std::ifstream in(std::filesystem::path(di.dli_fname).parent_path() / "UE4SS_Addresses.ini");
++            std::string line;
++            while (std::getline(in, line))
++            {
++                auto eq = line.find('=');
++                if (line.empty() || line[0] == ';' || line[0] == '[' || eq == std::string::npos) { continue; }
++                auto trim = [](std::string v) {
++                    v.erase(0, v.find_first_not_of(" \t\r"));
++                    v.erase(v.find_last_not_of(" \t\r") + 1);
++                    return v;
++                };
++                auto k = trim(line.substr(0, eq));
++                auto v = trim(line.substr(eq + 1));
++                try { m[k] = static_cast<uintptr_t>(std::stoull(v, nullptr, 0)); } catch (...) {}
++            }
++        }
++        return m;
++    }();
++    auto it = overrides.find(key);
++    if (it == overrides.end()) { return computed; }
++    fprintf(stderr, "[UE4SS] [alado] %s: vtable %p -> UE4SS_Addresses.ini %p\n", key, computed, reinterpret_cast<void*>(it->second));
++    return reinterpret_cast<void*>(it->second);
++}
++#define ALADO_OVERRIDE(key, addr) alado_virtual_override(key, addr)
++#else
++#define ALADO_OVERRIDE(key, addr) (addr)
++#endif
+ #include <ASMHelper/ASMHelper.hpp>
+ #ifdef _WIN32
+ #define NOMINMAX
+@@ -1200,7 +1243,7 @@ namespace RC::Unreal::UnrealInitializer
+ 
+         if (UnrealConfig.bHookLoadMap && GameEngine)
+         {
+-            if (auto func_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(UEngine, LoadMap, GameEngine); func_address)
++            if (auto func_address = ALADO_OVERRIDE("UEngine::LoadMap", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(UEngine, LoadMap, GameEngine)); func_address)
+             {
+                 Output::send(STR("GameEngine::LoadMap address {}\n"), func_address);
+                 UEngine::LoadMapInternal.assign_address(func_address);
+@@ -1208,7 +1251,7 @@ namespace RC::Unreal::UnrealInitializer
+         }
+         if (UnrealConfig.bHookEngineTick && GameEngine)
+         {
+-            auto vtable_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(UEngine, Tick, GameEngine);
++            auto vtable_address = ALADO_OVERRIDE("UEngine::Tick", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(UEngine, Tick, GameEngine));
+             auto scan_address = UEngine::TickInternal.get_function_address();
+ 
+             Output::send(STR("GameEngine::Tick address (vtable: {}; scan: {})\n"), vtable_address, scan_address);
+@@ -1277,7 +1320,7 @@ namespace RC::Unreal::UnrealInitializer
+         }
+         if (UnrealConfig.bHookInitGameState && GameMode)
+         {
+-            if (auto func_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AGameModeBase, InitGameState, GameMode); func_address)
++            if (auto func_address = ALADO_OVERRIDE("AGameModeBase::InitGameState", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AGameModeBase, InitGameState, GameMode)); func_address)
+             {
+                 Output::send(STR("GameModeBase::InitGameState address {}\n"), func_address);
+                 AGameModeBase::InitGameStateInternal.assign_address(func_address);
+@@ -1285,7 +1328,7 @@ namespace RC::Unreal::UnrealInitializer
+         }
+         if (UnrealConfig.bHookBeginPlay && Actor)
+         {
+-            if (auto func_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, BeginPlay, Actor); func_address)
++            if (auto func_address = ALADO_OVERRIDE("AActor::BeginPlay", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, BeginPlay, Actor)); func_address)
+             {
+                 Output::send(STR("AActor::BeginPlay address {}\n"), func_address);
+                 AActor::BeginPlayInternal.assign_address(func_address);
+@@ -1293,7 +1336,7 @@ namespace RC::Unreal::UnrealInitializer
+         }
+         if (UnrealConfig.bHookEndPlay && Actor)
+         {
+-            if (auto func_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, EndPlay, Actor); func_address)
++            if (auto func_address = ALADO_OVERRIDE("AActor::EndPlay", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, EndPlay, Actor)); func_address)
+             {
+                 Output::send(STR("AActor::EndPlay address {}\n"), func_address);
+                 AActor::EndPlayInternal.assign_address(func_address);
+@@ -1301,7 +1344,7 @@ namespace RC::Unreal::UnrealInitializer
+         }
+         if (UnrealConfig.bHookAActorTick && Actor)
+         {
+-            if (auto func_address = OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, Tick, Actor); func_address)
++            if (auto func_address = ALADO_OVERRIDE("AActor::Tick", OPTIONAL_GET_ADDRESS_OF_UNREAL_VIRTUAL(AActor, Tick, Actor)); func_address)
+             {
+                 Output::send(STR("AActor::Tick address {}\n"), func_address);
+                 AActor::TickInternal.assign_address(func_address);

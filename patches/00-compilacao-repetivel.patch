@@ -1,0 +1,29 @@
+Compilação repetível: o mesmo código gera sempre o mesmo libUE4SS.so
+
+Sintoma: o SHA-256 mudava a cada compilação, então não dava para conferir o binário publicado.
+
+Causa: o UE4SS embute os arquivos padrão (assets/) num tar.gz, que levava a hora da compilação.
+
+Solução: tar com ordem, data e dono fixos, e gzip sem hora. O conteúdo dos arquivos é o mesmo.
+
+Não é uma das 15 correções: não muda nada no servidor.
+
+diff --git a/UE4SS/cmake/GenerateEmbeddedAssets.cmake b/UE4SS/cmake/GenerateEmbeddedAssets.cmake
+index 8dd341993b..8bfe1e68a2 100644
+--- a/UE4SS/cmake/GenerateEmbeddedAssets.cmake
++++ b/UE4SS/cmake/GenerateEmbeddedAssets.cmake
+@@ -7,10 +7,13 @@ function(generate_embedded_assets ASSETS_DIR OUTPUT_HEADER)
+     # Create the tar.gz archive
+     message(STATUS "Creating embedded assets archive...")
+     execute_process(
+-        COMMAND ${CMAKE_COMMAND} -E tar czf ${ARCHIVE_PATH}
++        # [alado] ordem, data, dono e permissões fixos, e gzip sem hora: a mesma fonte gera sempre o mesmo .so
++        COMMAND tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=u=rwX,go=rX -cf -
+             UE4SS-settings.ini
+             Mods
+             UE4SS_Signatures
++        COMMAND gzip -9 -n
++        OUTPUT_FILE ${ARCHIVE_PATH}
+         WORKING_DIRECTORY ${ASSETS_DIR}
+         RESULT_VARIABLE TAR_RESULT
+     )

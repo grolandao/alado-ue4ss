@@ -1,0 +1,38 @@
+Correção 4: ponteiro para método com lixo
+
+Sintoma: chamada de função virtual com o "this" deslocado para um lugar aleatório.
+
+Causa: no Linux um ponteiro para método tem 16 bytes {endereço, ajuste do this}; só os 8 primeiros eram
+  preenchidos.
+
+Solução: bit_cast_mfp() preenche os 16 bytes, com ajuste 0.
+
+diff --git a/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp b/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
+index 3254c28a3e..3d2f045827 100644
+--- a/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
++++ b/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
+@@ -1,6 +1,7 @@
+ #pragma once
+ 
+ #include <bit>
++#include <cstddef>
+ 
+ #include <ASMHelper/ASMHelper.hpp>
+ #include <Zydis/Zydis.h>
+@@ -11,10 +12,14 @@
+ // GCC doesn't support std::bit_cast with member function pointers (not trivially copyable)
+ // Use a union-based cast instead
+ #ifndef _MSC_VER
++// [alado] Itanium ABI: ponteiro para método = {ptr, ajuste do this} (16 bytes). O ajuste precisa ser 0;
++// a versão anterior só preenchia 8 bytes e deixava lixo no ajuste.
+ template <typename MemberFuncPtr>
+ static MemberFuncPtr bit_cast_mfp(void* ptr) {
+-    union { void* in; MemberFuncPtr out; } u;
+-    u.in = ptr;
++    static_assert(sizeof(MemberFuncPtr) == 2 * sizeof(void*), "Itanium ABI: ponteiro para método de 16 bytes");
++    union { struct { void* p; std::ptrdiff_t adj; } in; MemberFuncPtr out; } u{};
++    u.in.p = ptr;
++    u.in.adj = 0;
+     return u.out;
+ }
+ 

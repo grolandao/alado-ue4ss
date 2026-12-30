@@ -1,0 +1,85 @@
+Correção 3: posições da vtable no Linux
+
+Sintoma: SIGSEGV dentro do alocador de memória.
+
+Causa: as tabelas de funções virtuais do UE4SS são do compilador do Windows (MSVC), em que o destrutor
+  virtual ocupa 1 entrada. No Linux (ABI Itanium) ocupa 2, e tudo depois dele anda 8 bytes.
+
+Solução: ue4ss_vtable_offset() soma 8 a toda posição que vem depois do destrutor (__vecDelDtor).
+
+diff --git a/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp b/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
+index 68af5a3b2b..3254c28a3e 100644
+--- a/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
++++ b/deps/first/Unreal/include/Unreal/VersionedContainer/UnrealVirtualImpl/UnrealVirtualBaseVC.hpp
+@@ -17,6 +17,17 @@ static MemberFuncPtr bit_cast_mfp(void* ptr) {
+     u.in = ptr;
+     return u.out;
+ }
++
++// [alado] Itanium ABI: o destrutor virtual ocupa 2 entradas na vtable (MSVC: 1). As tabelas do UEPseudo
++// são do MSVC, então no Linux toda entrada depois do destrutor (__vecDelDtor) anda +8.
++template <typename Map, typename Value, typename Key>
++static Value ue4ss_vtable_offset(const Map& map, Value offset, const Key& dtor_key) {
++#ifdef __linux__
++    auto dtor = map.find(dtor_key);
++    if (dtor != map.end() && offset > dtor->second) return offset + 8;
++#endif
++    return offset;
++}
+ #define BIT_CAST_MFP(MemberFuncPtr, expr) bit_cast_mfp<MemberFuncPtr>(expr)
+ #else
+ #define BIT_CAST_MFP(MemberFuncPtr, expr) std::bit_cast<MemberFuncPtr>(expr)
+@@ -32,7 +43,7 @@ static const auto offset = []() { \
+     {                                                                                              \
+         throw std::runtime_error{"Virtual " #class_name "::" #function_name " is unavailable, possibly unsupported in engine version"}; \
+     }                                                                                           \
+-    return it->second; \
++    return ue4ss_vtable_offset(VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+ }(); \
+ std::byte* vtable = std::bit_cast<std::byte*>(*std::bit_cast<std::byte**>(this)); \
+ auto func = BIT_CAST_MFP(return_type(class_name::*)() const, *std::bit_cast<void**>(vtable + offset));\
+@@ -49,7 +60,7 @@ static const auto offset = []() { \
+     {                                                                                              \
+         throw std::runtime_error{"Virtual " #class_name "::" #function_name " is unavailable, possibly unsupported in engine version"}; \
+     }\
+-    return it->second; \
++    return ue4ss_vtable_offset(VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+ }(); \
+ std::byte* vtable = std::bit_cast<std::byte*>(*std::bit_cast<std::byte**>(this)); \
+ auto func = BIT_CAST_MFP(return_type(class_name::*)(params) const, *std::bit_cast<void**>(vtable + offset)); \
+@@ -71,7 +82,7 @@ static const auto offset = []() { \
+     { \
+         throw std::runtime_error{"Virtual " #class_name "::" #function_name " is unavailable, possibly unsupported in engine version"}; \
+     } \
+-    return it->second; \
++    return ue4ss_vtable_offset(VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+ }(); \
+ std::byte* vtable = std::bit_cast<std::byte*>(*std::bit_cast<std::byte**>(this)); \
+ auto func = BIT_CAST_MFP(return_type(class_name::*)() const, *std::bit_cast<void**>(vtable + offset)); \
+@@ -93,7 +104,7 @@ static const auto offset = []() { \
+     { \
+         throw std::runtime_error{"Virtual " #class_name "::" #function_name " is unavailable, possibly unsupported in engine version"}; \
+     } \
+-    return it->second; \
++    return ue4ss_vtable_offset(VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+ }(); \
+ std::byte* vtable = std::bit_cast<std::byte*>(*std::bit_cast<std::byte**>(this)); \
+ auto func = BIT_CAST_MFP(return_type(class_name::*)(params) const, *std::bit_cast<void**>(vtable + offset)); \
+@@ -111,7 +122,7 @@ return (this->*func)(args);
+         {                                                                      \
+             throw std::runtime_error{"Virtual " #class_name "::" #function_name " is unavailable, possibly unsupported in engine version"}; \
+         }\
+-        return it->second; \
++        return ue4ss_vtable_offset(class_name::VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+     }(); \
+     std::byte* vtable = std::bit_cast<std::byte*>(*std::bit_cast<std::byte**>(instance)); \
+     return RESOLVE_JMP(*std::bit_cast<void**>(vtable + offset));\
+@@ -125,7 +136,7 @@ return (this->*func)(args);
+         {                                                                      \
+             return 0; \
+         }\
+-        return it->second; \
++        return ue4ss_vtable_offset(class_name::VTableLayoutMap, it->second, STR("__vecDelDtor")); \
+     }(); \
+     if (offset == 0) \
+     { \

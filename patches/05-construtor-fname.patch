@@ -1,0 +1,37 @@
+Correção 5: construtor de FName
+
+Sintoma: SIGSEGV em FName::FName.
+
+Causa: o construtor era chamado como função livre. Na convenção de chamada do Linux (SysV) isso desloca os
+  argumentos: o texto ia no lugar do "this".
+
+Solução: no Linux, chama passando o "this" explicitamente.
+
+diff --git a/deps/first/Unreal/include/Unreal/NameTypes.hpp b/deps/first/Unreal/include/Unreal/NameTypes.hpp
+index e127142440..f204daea8f 100644
+--- a/deps/first/Unreal/include/Unreal/NameTypes.hpp
++++ b/deps/first/Unreal/include/Unreal/NameTypes.hpp
+@@ -235,12 +235,23 @@ namespace RC::Unreal
+             // Assign the temporary address if one exists
+             if (FunctionAddressOverride) { ConstructorInternal.assign_temp_address(FunctionAddressOverride); }
+ 
++#ifdef __linux__
++            // [alado] SysV: FName (8 bytes, trivial) volta em RAX quando chamado como função livre, mas o
++            // endereço é o construtor FName::FName(const TCHAR*, EFindName), que espera this em RDI.
++            // Chamado como função livre, StrName ia no lugar do this e FindType no lugar do texto.
++            {
++                using CtorFn = void (*)(FName*, const CharType*, EFindName);
++                void* address = FunctionAddressOverride ? FunctionAddressOverride : ConstructorInternal.get_function_address();
++                reinterpret_cast<CtorFn>(address)(this, StrName, FindType);
++            }
++#else
+             FName Name = ConstructorInternal(StrName, FindType);
+             ComparisonIndex = Name.ComparisonIndex;
+ #ifdef WITH_CASE_PRESERVING_NAME
+             DisplayIndex = Name.DisplayIndex;
+ #endif
+             Number = Name.Number;
++#endif
+ 
+             // Reset the address to what it was before it was overridden by a temporary address
+             if (FunctionAddressOverride) { ConstructorInternal.reset_address(); }

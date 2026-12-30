@@ -1,0 +1,22 @@
+Correção 7: inicialização completa no Linux
+
+Sintoma: RegisterHook não achava funções como /Script/Pal.Classe:Função.
+
+Causa: o porte pulava parte da inicialização no Linux, porque ela caía com os endereços errados.
+
+Solução: com as correções 2 a 5 ela funciona. O modo limitado continua disponível com UE4SS_LIMITED_INIT=1.
+
+diff --git a/deps/first/Unreal/src/UnrealInitializer.cpp b/deps/first/Unreal/src/UnrealInitializer.cpp
+index 8dd573f986..5c2f68f53f 100644
+--- a/deps/first/Unreal/src/UnrealInitializer.cpp
++++ b/deps/first/Unreal/src/UnrealInitializer.cpp
+@@ -1059,6 +1059,9 @@ namespace RC::Unreal::UnrealInitializer
+         // C++ mods and Lua mods will still work, but hooks that depend on finding
+         // specific UObjects (BeginPlay, EndPlay, InitGameState, etc.) won't be available.
+         // ProcessEvent hook is set up via AOB scan earlier, so it should still work.
++        // [alado] Com endereços corretos (UE4SS_Addresses.ini) e as correções de ABI (FName, vtable),
++        // a inicialização completa funciona; o modo limitado só com UE4SS_LIMITED_INIT=1.
++        if (const char* limited = getenv("UE4SS_LIMITED_INIT"); limited && limited[0] == '1')
+         {
+             int32_t ne = linux_get_num_elements();
+             if (!StaticStorage::bMemberOffsetsLoaded)

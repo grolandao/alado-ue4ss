@@ -1,0 +1,34 @@
+Correção 12: tipos de propriedade registrados antes dos mods Lua
+
+Sintoma: "Property type 'ObjectProperty' not supported" logo depois do boot (369 vezes no 1º segundo).
+
+Causa: os leitores de propriedade só eram registrados depois de os mods Lua já estarem rodando.
+
+Solução: setup_unreal_properties() roda antes de start_lua_mods().
+
+diff --git a/UE4SS/src/UE4SSProgram.cpp b/UE4SS/src/UE4SSProgram.cpp
+index 5080421082..43bd88d693 100644
+--- a/UE4SS/src/UE4SSProgram.cpp
++++ b/UE4SS/src/UE4SSProgram.cpp
+@@ -3310,9 +3310,21 @@ namespace RC
+                           linux_get_num_elements());
+                 fprintf(stderr, "[UE4SS] Linux: full mode — GUObjectArray has %d elements. Starting mods with UE API support.\n",
+                     linux_get_num_elements());
++                fprintf(stderr, "[UE4SS] [alado] start_cpp_mods...\n");
+                 TRY([&] { start_cpp_mods(IsInitialStartup::Yes); });
++                fprintf(stderr, "[UE4SS] [alado] LuaMod::on_program_start...\n");
+                 TRY([&] { LuaMod::on_program_start(); });
++                fprintf(stderr, "[UE4SS] [alado] fire_program_start_for_cpp_mods...\n");
+                 TRY([&] { fire_program_start_for_cpp_mods(); });
++                // [alado] Leitores de propriedades ANTES dos mods Lua: sem isso, ganchos que disparam no
++                // intervalo (BeginPlay, LoopAsync) falham com "Property type 'ObjectProperty'/'ArrayProperty'
++                // not supported" até o init() terminar. Registrar de novo depois é inofensivo (emplace).
++                if (Unreal::FName::ConstructorInternal.is_ready())
++                {
++                    fprintf(stderr, "[UE4SS] [alado] setup_unreal_properties (antes dos mods Lua)...\n");
++                    TRY([&] { setup_unreal_properties(); });
++                }
++                fprintf(stderr, "[UE4SS] [alado] start_lua_mods...\n");
+ 
+                 UE4SS_DBG( "[UE4SS] Linux: calling start_lua_mods()...\n");
+                 start_lua_mods();

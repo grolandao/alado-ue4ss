@@ -1,0 +1,50 @@
+Correção 15d: NotifyOnNewObject com saída antecipada
+
+Sintoma: custo em todo objeto criado pelo jogo, mesmo sem nenhum NotifyOnNewObject registrado.
+
+Causa: a hierarquia de classes inteira era percorrida, montando estruturas em cada nível.
+
+Solução: sem callback, sai na hora; com callbacks, só monta as estruturas no nível que casa.
+
+diff --git a/UE4SS/src/Mod/LuaMod.cpp b/UE4SS/src/Mod/LuaMod.cpp
+index 478485e14c..64ecf45a42 100644
+--- a/UE4SS/src/Mod/LuaMod.cpp
++++ b/UE4SS/src/Mod/LuaMod.cpp
+@@ -6868,9 +6868,37 @@ Overloads:
+                 // If we're on another thread, we must queue the callback for later processing.
+                 std::lock_guard<std::recursive_mutex> guard{LuaMod::m_thread_actions_mutex};
+ 
++                // [alado] Sem nenhum NotifyOnNewObject registrado, nada a fazer: antes subia a hierarquia de
++                // classes inteira (vetor + unordered_set por nível) em cada UObject criado no jogo.
++                if (m_static_construct_object_lua_callbacks.empty())
++                {
++                    return constructed_object;
++                }
++
+                 Unreal::UStruct* object_class = constructed_object->GetClassPrivate();
+                 while (object_class)
+                 {
++                    // [alado] Nível da hierarquia sem nenhum callback com este nome: sobe direto, sem montar
++                    // vetor/unordered_set (antes alocava em cada nível de cada objeto criado).
++                    {
++                        const auto class_name = object_class->GetNamePrivate();
++                        const auto* class_outer = object_class->GetOuterPrivate();
++                        bool any_match = false;
++                        for (const auto& callback_data : m_static_construct_object_lua_callbacks)
++                        {
++                            if (class_name.Equals(callback_data.instance_class_name) && class_outer &&
++                                class_outer->GetNamePrivate().Equals(callback_data.instance_class_outer_name))
++                            {
++                                any_match = true;
++                                break;
++                            }
++                        }
++                        if (!any_match)
++                        {
++                            object_class = object_class->GetSuperStruct();
++                            continue;
++                        }
++                    }
+                     if (Unreal::IsInGameThreadRaw())
+                     {
+                         // On game thread call Lua directly, but avoid iterator invalidation:

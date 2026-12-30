@@ -1,0 +1,53 @@
+Correção 13: Lua parado ao desligar o servidor
+
+Sintoma: SIGSEGV no desligamento.
+
+Causa: o jogo encerra com exit(), que destrói o log e os estados Lua enquanto o LoopAsync ainda roda.
+
+Solução: um atexit() liga uma flag e pega a trava do Lua (correção 10) sem soltar. Depende do patch 10.
+
+diff --git a/UE4SS/src/Mod/LuaMod.cpp b/UE4SS/src/Mod/LuaMod.cpp
+index ddf55598ab..e6c4feb084 100644
+--- a/UE4SS/src/Mod/LuaMod.cpp
++++ b/UE4SS/src/Mod/LuaMod.cpp
+@@ -10,6 +10,7 @@
+ #define NOMINMAX
+ 
+ #include <atomic>
++#include <cstdlib>
+ #include <filesystem>
+ #include <format>
+ #include <cstdio>
+@@ -7444,9 +7445,22 @@ Overloads:
+         }
+     }
+ 
++    // [alado] Saída do processo: o jogo encerra com exit() e destrói os objetos estáticos (log, Lua) enquanto
++    // a thread assíncrona ainda roda LoopAsync. Dois SIGSEGV no desligamento em 2026-10-02 (print do Lua
++    // escrevendo num log já destruído). Na saída, liga a flag e pega a trava do Lua (correção 10) sem soltar:
++    // nenhum Lua roda mais; as threads presas morrem junto com o processo.
++    static std::atomic<bool> s_alado_exiting{false};
++    static void alado_on_exit()
++    {
++        s_alado_exiting = true;
++        LuaMod::m_thread_actions_mutex.lock();
++    }
++
+     auto LuaMod::update_async() -> void
+     {
+-        for (m_processing_events = true; m_processing_events && !m_async_thread.get_stop_token().stop_requested();)
++        static std::once_flag s_alado_exit_registered;
++        std::call_once(s_alado_exit_registered, [] { std::atexit(alado_on_exit); });
++        for (m_processing_events = true; m_processing_events && !s_alado_exiting && !m_async_thread.get_stop_token().stop_requested();)
+         {
+             if (m_pause_events_processing)
+             {
+@@ -7477,7 +7491,7 @@ Overloads:
+                                                            now -
+                                                            std::chrono::duration_cast<std::chrono::milliseconds>(action.created_at.time_since_epoch()).count();
+                                                    auto duration_since_creation = (action.type == LuaMod::ActionType::Immediate || passed >= action.delay);
+-                                                   if (duration_since_creation)
++                                                   if (duration_since_creation && !s_alado_exiting)
+                                                    {
+                                                        bool result = true;
+                                                        // [alado] same Lua heap as the game-thread hooks; serialize with them.

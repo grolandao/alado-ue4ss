@@ -1,0 +1,95 @@
+Correção 15b: ganchos sem trava no caminho quente
+
+Sintoma: 0,6 a 0,9% da thread do jogo gastos só para descobrir quais callbacks chamar.
+
+Causa: cada chamada lia a lista com std::atomic<shared_ptr>::load, que na libstdc++ usa trava e contador.
+
+Solução: um ponteiro simples é publicado junto. As listas antigas nunca são liberadas (são poucas), então o
+  ponteiro é sempre válido. Sem nenhum callback, chama a função original direto.
+
+diff --git a/deps/first/Unreal/include/Unreal/Hooks/Internal/DetourInstance.hpp b/deps/first/Unreal/include/Unreal/Hooks/Internal/DetourInstance.hpp
+index 121b4742d6..05bfc4e8e2 100644
+--- a/deps/first/Unreal/include/Unreal/Hooks/Internal/DetourInstance.hpp
++++ b/deps/first/Unreal/include/Unreal/Hooks/Internal/DetourInstance.hpp
+@@ -79,6 +79,8 @@ namespace RC::Unreal::Hook::Internal
+                 Output::send<LogLevel::Error>(STR("[{}] Detour is missing metadata! Target set = {}, ShouldHook set = {}"), DetourName, !!TargetFunction, !!bShouldHook);
+                 throw std::runtime_error("Detour is missing metadata or was provided nullptr for metadata fields! Check the UE4SS logs.");
+             }
++            PublishCallbacks(EHookType::Pre, PreHookCallbacks.load(std::memory_order_acquire));
++            PublishCallbacks(EHookType::Post, PostHookCallbacks.load(std::memory_order_acquire));
+         }
+ 
+         template<EDetourTarget Target>
+@@ -187,8 +189,12 @@ namespace RC::Unreal::Hook::Internal
+                 return OutVector; // implicit shared_ptr<T> -> shared_ptr<const T>
+             };
+ 
+-            PreHookCallbacks.store(PruneFn(PreHookCallbacks.load(std::memory_order_acquire)), std::memory_order_release);
+-            PostHookCallbacks.store(PruneFn(PostHookCallbacks.load(std::memory_order_acquire)), std::memory_order_release);
++            auto PrunedPre = PruneFn(PreHookCallbacks.load(std::memory_order_acquire));
++            auto PrunedPost = PruneFn(PostHookCallbacks.load(std::memory_order_acquire));
++            PreHookCallbacks.store(PrunedPre, std::memory_order_release);
++            PostHookCallbacks.store(PrunedPost, std::memory_order_release);
++            PublishCallbacks(EHookType::Pre, PrunedPre);
++            PublishCallbacks(EHookType::Post, PrunedPost);
+ 
+             // If something got dirtied again during pruning, we'll handle it next time.
+             return true;
+@@ -302,6 +308,7 @@ namespace RC::Unreal::Hook::Internal
+ 
+                 // 'Commit' the modified vector atomically
+                 CallbackType == EHookType::Pre ? PreHookCallbacks.store(ModifiedCallbackVector, std::memory_order_release) : PostHookCallbacks.store(ModifiedCallbackVector, std::memory_order_release);
++                PublishCallbacks(CallbackType, ModifiedCallbackVector);
+             }
+             Output::send<LogLevel::Verbose>(STR("[{}.{}.{}] Added {}hook with Id '{:#X}'!\n"),
+                                             CallbackOptions.OwnerModName, DetourName, CallbackOptions.HookName,
+@@ -364,6 +371,13 @@ namespace RC::Unreal::Hook::Internal
+         //                  2. Semantics of TCallbackIterationDataImpl are respected, especially where it involves the final return value.
+         InHookReturnType Invoke(InArgs... Args)
+         {
++            // [alado] caminho rápido: sem nenhum callback, chama a original direto (sem montar o IterationData).
++            if (PreHookCallbacksRaw.load(std::memory_order_acquire)->empty() &&
++                PostHookCallbacksRaw.load(std::memory_order_acquire)->empty()) [[likely]]
++            {
++                return PLH::FnCast(Trampoline, TargetFunction->get_function_pointer())(Args...);
++            }
++
+             // Make the ICallbackIterationData that gets passed by reference to each callback
+             TCallbackIterationData<InHookReturnType> IterationData{ DetourName };
+ 
+@@ -407,7 +421,12 @@ namespace RC::Unreal::Hook::Internal
+         void InvokeCallbacks(const EHookType HookType, TCallbackIterationData<InHookReturnType>& IterationData, InArgs... Args)
+         {
+             // Get the callback vector
+-            auto Callbacks = HookType == EHookType::Pre ? PreHookCallbacks.load(std::memory_order_acquire) : PostHookCallbacks.load(std::memory_order_acquire);
++            // [alado] ponteiro cru publicado (vetores antigos ficam vivos em RetiredCallbackVectors): o
++            // atomic<shared_ptr>::load da libstdc++ é trava + incremento + decremento atômicos a cada chamada
++            // de Blueprint/ProcessEvent (~0,6% da thread do jogo na produção, 25/10/2026).
++            const FCallbackVector* Callbacks = HookType == EHookType::Pre ? PreHookCallbacksRaw.load(std::memory_order_acquire)
++                                                                          : PostHookCallbacksRaw.load(std::memory_order_acquire);
++            if (Callbacks->empty()) [[likely]] return;
+ 
+             // Single try/catch for the entire loop to minimize overhead (only enter try block once per invocation)
+             try
+@@ -501,6 +520,21 @@ namespace RC::Unreal::Hook::Internal
+         std::atomic<FCallbackVectorImmutablePtr> PreHookCallbacks = std::make_shared<const FCallbackVector>();
+         std::atomic<FCallbackVectorImmutablePtr> PostHookCallbacks = std::make_shared<const FCallbackVector>();
+ 
++        // [alado] Espelho cru de PreHookCallbacks/PostHookCallbacks para o caminho quente. Todo vetor
++        // publicado fica guardado em RetiredCallbackVectors e nunca é liberado (são poucos: um por
++        // AddCallback/coleta), então um ponteiro lido aqui continua válido para sempre.
++        std::atomic<const FCallbackVector*> PreHookCallbacksRaw{nullptr};
++        std::atomic<const FCallbackVector*> PostHookCallbacksRaw{nullptr};
++        std::vector<FCallbackVectorImmutablePtr> RetiredCallbackVectors{};
++
++        // Chamar com WriteMutex (ou no construtor).
++        void PublishCallbacks(const EHookType HookType, FCallbackVectorImmutablePtr Vector)
++        {
++            const FCallbackVector* Raw = Vector.get();
++            RetiredCallbackVectors.push_back(std::move(Vector));
++            (HookType == EHookType::Pre ? PreHookCallbacksRaw : PostHookCallbacksRaw).store(Raw, std::memory_order_release);
++        }
++
+         // Whether or not any callback vector contains invalid callbacks
+         std::atomic_bool bDirty = false;
+ 

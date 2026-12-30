@@ -1,0 +1,22 @@
+# Changelog
+
+Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões no estilo
+[SemVer](https://semver.org/lang/pt-BR/).
+
+## [1.0.0] - 2026-12-29
+
+Primeira versão pública. É a versão final usada na produção do Domínio Alado, para o **Palworld 1.1.1** (servidor
+dedicado Linux, build Steam 27406539).
+
+- As [16 correções](docs/correcoes.md) sobre o `ue4ss-linux`, commit `e87756a`.
+- Endereços, layout de memória e configuração da produção.
+- Compilação para glibc 2.28, com o mesmo SHA-256 para a mesma fonte.
+- Scripts para compilar, instalar, verificar e achar os endereços numa versão nova do jogo.
+- [Guia de mods](docs/guia-de-mods.md) e três exemplos: `OlaPalworld`, `ListarClasses` (Lua) e `OlaNativo` (completo só em C++).
+- [`AGENTS.md`](AGENTS.md): contexto para assistentes de código.
+
+Diferenças para o binário que rodou na produção:
+
+- a marca no log, agora `[alado]`;
+- o pacote de arquivos padrão embutido na lib, que não leva mais a hora da compilação;
+- a correção 16, feita depois: só mexe no gerador de SDK, que um servidor em uso não chama.

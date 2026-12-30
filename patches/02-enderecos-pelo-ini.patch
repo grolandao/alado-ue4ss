@@ -1,0 +1,64 @@
+Correção 2: endereços lidos do UE4SS_Addresses.ini
+
+Sintoma: SIGSEGV ao iniciar os mods.
+
+Causa: o executável do Palworld para Linux não tem símbolos, e a busca por heurística do porte achava
+  endereços errados para ProcessEvent, FName::FName e GUObjectArray.
+
+Solução: try_resolve() consulta primeiro o UE4SS_Addresses.ini ao lado da lib; só busca o que não estiver lá.
+
+diff --git a/UE4SS/src/UE4SSProgram.cpp b/UE4SS/src/UE4SSProgram.cpp
+index 9aa81b7486..5080421082 100644
+--- a/UE4SS/src/UE4SSProgram.cpp
++++ b/UE4SS/src/UE4SSProgram.cpp
+@@ -27,6 +27,7 @@
+ #include <cwctype>
+ #include <format>
+ #include <fstream>
++#include <unordered_map>
+ #include <chrono>
+ #include <functional>
+ #include <limits>
+@@ -1395,7 +1396,42 @@ namespace RC
+             // Use RTLD_DEFAULT instead of dlopen(nullptr, ...) because a crashed dlopen
+             // (e.g. from a C++ mod constructor) can leave dlopen's internal state corrupted,
+             // making subsequent dlopen calls crash.
++            // [alado] Endereços conhecidos (executável não-PIE, sem símbolos): UE4SS_Addresses.ini ao lado
++            // do libUE4SS.so, linhas "Nome = 0xENDERECO". Consultado antes do dlsym e das buscas heurísticas,
++            // que erram neste binário (ProcessEvent, GUObjectArray, FName::FName...).
++            static std::unordered_map<std::string, void*> s_known_addresses = [this]() {
++                std::unordered_map<std::string, void*> map;
++                std::ifstream in(m_root_directory / "UE4SS_Addresses.ini");
++                std::string line;
++                while (std::getline(in, line))
++                {
++                    auto semi = line.find(';');
++                    if (semi != std::string::npos) line.erase(semi);
++                    auto eq = line.find('=');
++                    if (eq == std::string::npos) continue;
++                    auto trim = [](std::string s) {
++                        s.erase(0, s.find_first_not_of(" \t\r"));
++                        s.erase(s.find_last_not_of(" \t\r") + 1);
++                        return s;
++                    };
++                    std::string key = trim(line.substr(0, eq));
++                    std::string value = trim(line.substr(eq + 1));
++                    if (key.empty() || value.empty()) continue;
++                    uintptr_t addr = std::strtoull(value.c_str(), nullptr, 16);
++                    if (addr)
++                    {
++                        map[key] = reinterpret_cast<void*>(addr);
++                        fprintf(stderr, "[UE4SS] UE4SS_Addresses.ini: %s = %p\n", key.c_str(), reinterpret_cast<void*>(addr));
++                    }
++                }
++                return map;
++            }();
++
+             auto try_resolve = [&](const char* symbol_name) -> void* {
++                if (auto it = s_known_addresses.find(symbol_name); it != s_known_addresses.end())
++                {
++                    return it->second;
++                }
+                 void* ptr = dlsym(RTLD_DEFAULT, symbol_name);
+                 if (ptr) return ptr;
+ 

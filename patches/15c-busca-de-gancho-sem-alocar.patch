@@ -1,0 +1,42 @@
+Correção 15c: busca de gancho sem alocar memória
+
+Sintoma: custo em toda função de Blueprint executada.
+
+Causa: o nome completo da função era montado num vetor a cada chamada, só para comparar.
+
+Solução: compara andando pelos donos (outers) do objeto, sem alocar. O resultado é o mesmo.
+
+diff --git a/UE4SS/src/Mod/LuaMod.cpp b/UE4SS/src/Mod/LuaMod.cpp
+index e6c4feb084..478485e14c 100644
+--- a/UE4SS/src/Mod/LuaMod.cpp
++++ b/UE4SS/src/Mod/LuaMod.cpp
+@@ -1336,7 +1336,28 @@ namespace RC
+ 
+     auto LuaMod::find_function_hook_data(std::vector<FunctionHookData>& container, const Unreal::UObject* object) -> FunctionHookData*
+     {
+-        return find_function_hook_data(container, get_object_names(object));
++        // [alado] Mesmo resultado que comparar com get_object_names(object), sem montar o vetor: o
++        // script_hook chama isto a cada função de Blueprint executada; o nome da própria função (o 1º)
++        // já descarta quase tudo, sem alocação.
++        for (auto& data : container)
++        {
++            const auto& names = data.names;
++            size_t i = 0;
++            bool found = true;
++            for (auto ptr = object; ptr; ptr = ptr->GetOuterPrivate(), ++i)
++            {
++                if (i >= names.size() || !names[i].Equals(ptr->GetNamePrivate()))
++                {
++                    found = false;
++                    break;
++                }
++            }
++            if (found && i == names.size())
++            {
++                return &data;
++            }
++        }
++        return nullptr;
+     }
+ 
+     auto LuaMod::find_function_hook_data(std::vector<FunctionHookData>& container, const std::vector<Unreal::FName>& in_name) -> FunctionHookData*

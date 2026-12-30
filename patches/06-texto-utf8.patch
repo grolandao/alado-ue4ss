@@ -1,0 +1,34 @@
+Correção 6: acentos nos textos do Lua
+
+Sintoma: "ã" chegava ao jogo como dois caracteres sem sentido (U+FFC3 U+FFA3).
+
+Causa: to_u16string() copiava byte a byte um texto que é UTF-8.
+
+Solução: decodifica UTF-8; se o texto for inválido, copia como Latin-1.
+
+diff --git a/deps/first/Helpers/include/Helpers/String.hpp b/deps/first/Helpers/include/Helpers/String.hpp
+index f3e26516f6..c96fb3483a 100644
+--- a/deps/first/Helpers/include/Helpers/String.hpp
++++ b/deps/first/Helpers/include/Helpers/String.hpp
+@@ -323,7 +323,20 @@ namespace RC
+ 
+     auto inline to_u16string(const std::string& input) -> std::u16string
+     {
+-        return {input.begin(), input.end()};
++        // [alado] texto vindo do Lua é UTF-8: decodificar (a cópia byte a byte estendia o sinal de cada
++        // byte e "ã" virava U+FFC3 U+FFA3). Texto inválido: cópia sem sinal (Latin-1).
++        try
++        {
++            static thread_local std::wstring_convert<std::codecvt_utf8_utf16<char16_t>, char16_t> converter{};
++            return converter.from_bytes(input);
++        }
++        catch (...)
++        {
++            std::u16string out;
++            out.reserve(input.size());
++            for (unsigned char c : input) { out.push_back(static_cast<char16_t>(c)); }
++            return out;
++        }
+     }
+ 
+     auto inline to_u16string(std::string_view input) -> std::u16string

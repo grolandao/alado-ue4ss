@@ -1,0 +1,117 @@
+Correção 9: diagnóstico de crash
+
+Sintoma: o servidor caía sem dizer onde.
+
+Causa: o tratador de SIGSEGV se recuperava (ou não) sem registrar nada.
+
+Solução: escreve no console o endereço da instrução, o endereço inválido e a pilha (módulo + deslocamento).
+  Também mostra, uma vez, o layout de GUObjectArray e de FProperty, e o estado da fila de tarefas.
+
+diff --git a/UE4SS/src/LuaType/LuaUObject.cpp b/UE4SS/src/LuaType/LuaUObject.cpp
+index a61b4bac82..9d49a5932d 100644
+--- a/UE4SS/src/LuaType/LuaUObject.cpp
++++ b/UE4SS/src/LuaType/LuaUObject.cpp
+@@ -897,6 +897,19 @@ namespace RC::LuaType
+                     }
+ 
+                     params.lua.insert_value(-2);
++                    {   // [alado] diagnóstico do layout de FProperty no Linux
++                        static bool s_dumped = false;
++                        if (!s_dumped)
++                        {
++                            s_dumped = true;
++                            auto* raw = reinterpret_cast<const uint32_t*>(inner);
++                            for (int i = 0; i < 0x80 / 4; i += 4)
++                            {
++                                fprintf(stderr, "[UE4SS] [alado] FProperty+0x%02x: %08x %08x %08x %08x\n", i * 4, raw[i], raw[i + 1], raw[i + 2], raw[i + 3]);
++                            }
++                            fprintf(stderr, "[UE4SS] [alado] ArrayDim=%d ElementSize=%d Offset=%d\n", inner->GetArrayDim(), inner->GetElementSize(), inner->GetOffset_Internal());
++                        }
++                    }
+                     array->AddZeroed(1, inner->GetSize(), inner->GetMinAlignment());
+                     const PusherParams pusher_params{.operation = Operation::Set,
+                                                      .lua = params.lua,
+diff --git a/UE4SS/src/Mod/LuaMod.cpp b/UE4SS/src/Mod/LuaMod.cpp
+index 1322e5f4e9..0847e3fa95 100644
+--- a/UE4SS/src/Mod/LuaMod.cpp
++++ b/UE4SS/src/Mod/LuaMod.cpp
+@@ -4186,6 +4186,15 @@ Overloads:
+                                    [[maybe_unused]] Unreal::UFunction* Function,
+                                    [[maybe_unused]] void* Parms) -> void
+     {
++        {   // [alado] diagnóstico da fila de ExecuteInGameThread
++            static uint64_t s_calls = 0;
++            if ((++s_calls % 500000) == 0)
++            {
++                fprintf(stderr, "[UE4SS] [alado] PE hook #%llu: fila=%zu pendentes=%zu processando=%d executando=%d\n",
++                        (unsigned long long)s_calls, LuaMod::m_game_thread_actions.size(), LuaMod::m_pending_game_thread_actions.size(),
++                        (int)LuaMod::m_is_processing_actions, (int)LuaMod::m_is_currently_executing_game_action);
++            }
++        }
+         {
+             std::lock_guard<std::recursive_mutex> guard{LuaMod::m_thread_actions_mutex};
+             LuaMod::m_is_processing_actions = true;
+@@ -6626,6 +6635,14 @@ Overloads:
+ 
+     auto LuaMod::on_program_start() -> void
+     {
++        {   // [alado] despejo do FUObjectArray para conferir o layout no Linux
++            auto* base = reinterpret_cast<uint64_t*>(Unreal::GUObjectArray);
++            for (int i = 0; i < 0xC0 / 8; i += 2)
++            {
++                fprintf(stderr, "[UE4SS] [alado] GUObjectArray+0x%02x: %016llx %016llx\n", i * 8,
++                        (unsigned long long)base[i], (unsigned long long)base[i + 1]);
++            }
++        }
+         Unreal::UObjectArray::AddUObjectDeleteListener(&LuaType::FLuaObjectDeleteListener::s_lua_object_delete_listener);
+         const Unreal::Hook::FCallbackOptions common_opts {false, false, STR("UE4SS"), STR("LuaModImpl")};
+         Unreal::Hook::RegisterLoadMapPreCallback(
+diff --git a/UE4SS/src/main_linux.cpp b/UE4SS/src/main_linux.cpp
+index 2b84f6974e..b43b59d613 100644
+--- a/UE4SS/src/main_linux.cpp
++++ b/UE4SS/src/main_linux.cpp
+@@ -1,3 +1,6 @@
++#include <execinfo.h>
++#include <dlfcn.h>
++#include <ucontext.h>
+ // ===========================================================================
+ // UE4SS Linux Native Port
+ // Copyright (c) 2026 rl-dev.de (https://rl-dev.de)
+@@ -93,9 +96,36 @@ extern thread_local bool s_has_scan_jmpbuf;
+ static struct sigaction s_old_sigsegv;
+ static struct sigaction s_old_sigbus;
+ 
++// [alado] registra RIP, endereço inválido e pilha (módulo+offset) antes de recuperar
++static void ue4ss_dump_crash_location(int sig, siginfo_t* info, void* ucontext)
++{
++    auto* uc = static_cast<ucontext_t*>(ucontext);
++    void* rip = uc ? reinterpret_cast<void*>(uc->uc_mcontext.gregs[REG_RIP]) : nullptr;
++    Dl_info di{};
++    if (rip && dladdr(rip, &di) && di.dli_fname)
++    {
++        fprintf(stderr, "[UE4SS] [alado] sinal %d: RIP=%p (%s+0x%lx) addr=%p\n", sig, rip, di.dli_fname,
++                (unsigned long)((char*)rip - (char*)di.dli_fbase), info ? info->si_addr : nullptr);
++    }
++    else
++    {
++        fprintf(stderr, "[UE4SS] [alado] sinal %d: RIP=%p addr=%p\n", sig, rip, info ? info->si_addr : nullptr);
++    }
++    void* frames[32];
++    int n = backtrace(frames, 32);
++    for (int i = 0; i < n; i++)
++    {
++        Dl_info fi{};
++        if (dladdr(frames[i], &fi) && fi.dli_fname)
++        {
++            fprintf(stderr, "[UE4SS] [alado]   #%d %s+0x%lx\n", i, fi.dli_fname, (unsigned long)((char*)frames[i] - (char*)fi.dli_fbase));
++        }
++    }
++}
++
+ static void ue4ss_sigsegv_handler(int sig, siginfo_t* info, void* ucontext)
+ {
+-    (void)info; (void)ucontext;
++    ue4ss_dump_crash_location(sig, info, ucontext);
+     // Check per-mod recovery first
+     if (s_has_mod_jmpbuf)
+     {

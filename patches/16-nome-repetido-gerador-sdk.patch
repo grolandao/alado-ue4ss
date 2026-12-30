@@ -1,0 +1,143 @@
+Correção 16: dois tipos com o mesmo nome no gerador de SDK
+
+Sintoma: GenerateSDK() e GenerateLuaTypes() derrubavam o servidor (SIGSEGV).
+Causa:   Generator.cpp e UEHeaderGenerator.hpp definem, no mesmo namespace, dois tipos diferentes chamados
+         GeneratedFile. O C++ não permite isso (ODR): o ligador ficava com o construtor de um só, e o gerador
+         trabalhava sobre memória com o formato do outro. O GCC avisa com -Wodr.
+Solução: o tipo do Generator.cpp passa a se chamar SdkGeneratedFile.
+
+diff --git a/UE4SS/src/SDKGenerator/Generator.cpp b/UE4SS/src/SDKGenerator/Generator.cpp
+index 1f3293c2..bf3351c0 100644
+--- a/UE4SS/src/SDKGenerator/Generator.cpp
++++ b/UE4SS/src/SDKGenerator/Generator.cpp
+@@ -58,7 +58,7 @@ namespace RC::UEGenerator
+         std::vector<PropertyInfo> params{};
+     };
+ 
+-    struct GeneratedFile
++    struct SdkGeneratedFile
+     {
+         std::filesystem::path primary_file_name;
+         std::filesystem::path secondary_file_name;
+@@ -124,7 +124,7 @@ namespace RC::UEGenerator
+         };
+ 
+         // Map of FName.ComparisonIndex -> File::Handle
+-        std::unordered_map<Unreal::FName, GeneratedFile> m_files{};
++        std::unordered_map<Unreal::FName, SdkGeneratedFile> m_files{};
+         std::unordered_map<File::StringType, FileName> m_file_names{};
+         std::unordered_map<Unreal::UObject*, ObjectInfo> m_classes_dumped{};
+ 
+@@ -313,7 +313,7 @@ namespace RC::UEGenerator
+ 
+         auto generate_function_declaration(ObjectInfo& owner,
+                                            const FunctionInfo& function_info,
+-                                           GeneratedFile& generated_file,
++                                           SdkGeneratedFile& generated_file,
+                                            File::StringType& out_current_class_content,
+                                            IsDelegateFunction is_delegate_function = IsDelegateFunction::No) -> void
+         {
+@@ -364,7 +364,7 @@ namespace RC::UEGenerator
+ 
+             if (!m_classes_dumped.contains(inherited_class))
+             {
+-                GeneratedFile* package_file_for_inherited_class = generate_package_if_non_existent(inherited_class);
++                SdkGeneratedFile* package_file_for_inherited_class = generate_package_if_non_existent(inherited_class);
+                 if (package_file_for_inherited_class)
+                 {
+                     auto& inherited_object_info = m_classes_dumped.emplace(inherited_class, ObjectInfo{inherited_class, &owner}).first->second;
+@@ -452,7 +452,7 @@ namespace RC::UEGenerator
+             return function_info;
+         }
+ 
+-        auto generate_class(ObjectInfo object_info, GeneratedFile& generated_file, File::StringType& current_class_content) -> XProperty*
++        auto generate_class(ObjectInfo object_info, SdkGeneratedFile& generated_file, File::StringType& current_class_content) -> XProperty*
+         {
+             UStruct* native_class = static_cast<UStruct*>(object_info.object);
+             if (specification.should_generate_class(native_class))
+@@ -464,7 +464,7 @@ namespace RC::UEGenerator
+             return native_class->GetFirstProperty();
+         }
+ 
+-        auto generate_enum(UObject* native_object, GeneratedFile& generated_file) -> void
++        auto generate_enum(UObject* native_object, SdkGeneratedFile& generated_file) -> void
+         {
+             generated_file.secondary_file_has_no_contents = false;
+ 
+@@ -496,7 +496,7 @@ namespace RC::UEGenerator
+             });
+         }
+ 
+-        auto generate_package_if_non_existent(UObject* object) -> GeneratedFile*
++        auto generate_package_if_non_existent(UObject* object) -> SdkGeneratedFile*
+         {
+             UObject* package{};
+             UObject* outer = object;
+@@ -565,7 +565,7 @@ namespace RC::UEGenerator
+                 secondary_file_path_and_name.append(package_name + STR("_enums"));
+                 secondary_file_path_and_name.replace_extension(ext);
+ 
+-                GeneratedFile generated_file{
++                SdkGeneratedFile generated_file{
+                         .primary_file_name = primary_file_path_and_name,
+                         .secondary_file_name = secondary_file_path_and_name,
+                         .ordered_primary_file_contents = {},
+@@ -620,7 +620,7 @@ namespace RC::UEGenerator
+                 UClass* object_class = object->GetClassPrivate();
+ 
+                 // Generate file for package if it doesn't already exist
+-                GeneratedFile* package_file = generate_package_if_non_existent(object);
++                SdkGeneratedFile* package_file = generate_package_if_non_existent(object);
+ 
+                 if (!package_file)
+                 {
+@@ -666,7 +666,7 @@ namespace RC::UEGenerator
+         {
+             return STR(".hpp");
+         }
+-        auto generate_file_header(GeneratedFile& generated_file) -> void
++        auto generate_file_header(SdkGeneratedFile& generated_file) -> void
+         {
+             generated_file.primary_file.write_string_to_file(
+                     fmt::format(STR("#ifndef UE4SS_SDK_{}_HPP\n#define UE4SS_SDK_{}_HPP\n\n"), generated_file.package_name, generated_file.package_name));
+@@ -677,7 +677,7 @@ namespace RC::UEGenerator
+                         fmt::format(STR("#include \"{}\"\n\n"), ensure_str(generated_file.secondary_file_name.filename())));
+             }
+         }
+-        auto generate_file_footer(GeneratedFile& generated_file) -> void
++        auto generate_file_footer(SdkGeneratedFile& generated_file) -> void
+         {
+             generated_file.primary_file.write_string_to_file(fmt::format(STR("#endif\n")));
+         }
+@@ -719,7 +719,7 @@ namespace RC::UEGenerator
+         {
+             return true;
+         }
+-        auto generate_class(TypeGenerator<CXXHeaderGenerator>* generator, ObjectInfo& object_info, GeneratedFile& generated_file, File::StringType& current_class_content)
++        auto generate_class(TypeGenerator<CXXHeaderGenerator>* generator, ObjectInfo& object_info, SdkGeneratedFile& generated_file, File::StringType& current_class_content)
+         {
+             UStruct* native_class = static_cast<UStruct*>(object_info.object);
+             File::StringType content_buffer{};
+@@ -1077,11 +1077,11 @@ namespace RC::UEGenerator
+         {
+             return STR(".lua");
+         }
+-        auto generate_file_header(GeneratedFile& generated_file) -> void
++        auto generate_file_header(SdkGeneratedFile& generated_file) -> void
+         {
+             generated_file.primary_file.write_string_to_file(STR("---@meta\n\n"));
+         }
+-        auto generate_file_footer(GeneratedFile& generated_file) -> void
++        auto generate_file_footer(SdkGeneratedFile& generated_file) -> void
+         {
+         }
+         auto generate_enum_declaration(File::StringType& content_buffer, UEnum* uenum) -> void
+@@ -1103,7 +1103,7 @@ namespace RC::UEGenerator
+             // skip UObject to define externally
+             return native_class != UObject::StaticClass();
+         }
+-        auto generate_class(TypeGenerator<LuaTypesGenerator>* generator, ObjectInfo& object_info, GeneratedFile& generated_file, File::StringType& current_class_content)
++        auto generate_class(TypeGenerator<LuaTypesGenerator>* generator, ObjectInfo& object_info, SdkGeneratedFile& generated_file, File::StringType& current_class_content)
+         {
+             UStruct* native_class = static_cast<UStruct*>(object_info.object);
+             File::StringType content_buffer{};
