@@ -286,7 +286,9 @@ f->SetFuncPtr(&Thunk);                       // void Thunk(UObject* Context, FFr
   `FUObjectArray::IsValid(item, false)`. Never store game objects between calls.
 - Call a game function: zeroed `alignas(16) uint8_t buf[256]` (check `fn->GetStructureSize() <= 256`), write params at their
   offsets, `obj->ProcessEvent(fn, buf)`. FString/TArray in memory = `{void* data; int32 num; int32 max}`; FString `num` counts
-  the terminator. See `avisar()` and `texto_de()` in the template.
+  the terminator. If the native function is a `FUNC_BlueprintEvent`, resolve the override first
+  (`obj->GetFunctionByNameInChain(fn->GetNamePrivate())`): calling the base one silently does nothing. A C++ exception must never
+  cross from one `.so` to another (abort). See `avisar()` and `texto_de()` in the template.
 - `config.ini` in the mod folder is copied to `saida/Mods/<Name>/` by the build script; the template finds its own folder with
   `dladdr`.
 - Lua is optional. C++ -> Lua: push to a mutex-protected queue and let Lua poll. Do not call Lua from a native hook.

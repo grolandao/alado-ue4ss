@@ -573,6 +573,16 @@ controle->ProcessEvent(funcao_avisar, parametros);
 
 Confira na partida que o espaço basta: `funcao->GetStructureSize() <= 256`.
 
+**Função com versão no Blueprint:** se `/Script/Pal...` declara a função e uma classe `BP_..._C` a refaz, chamar a da classe
+de base roda a versão vazia: nada acontece e nenhum erro aparece. Pegue a do próprio objeto antes de chamar:
+
+```cpp
+if (funcao->HasAnyFunctionFlags(FUNC_BlueprintEvent))
+    if (UFunction* dele = objeto->GetFunctionByNameInChain(funcao->GetNamePrivate())) funcao = dele;
+```
+
+E confira o resultado no jogo: a função ter sido chamada não quer dizer que fez efeito.
+
 ### Conversar com o Lua (opcional)
 
 Se você já tem mods Lua, o C++ pode oferecer funções a eles. Registre em `on_lua_start`:
@@ -612,7 +622,8 @@ Um ponteiro errado em C++ encerra o servidor, e `try/catch` **não** segura isso
    ```
 
 2. **Não guarde objetos do jogo** entre uma chamada e outra. Guarde o UID.
-3. **`try/catch` em volta do seu código**, para as exceções do C++. Uma que escape para o jogo também derruba.
+3. **`try/catch` em volta do seu código**, para as exceções do C++. Uma que escape para o jogo também derruba, e uma que
+   atravesse de um `.so` para outro também: trate dentro do mod que a lançou.
 4. **Faltou um campo ou função? O gancho não é instalado**, e o log diz qual foi.
 5. **Uma chave para desligar** cada gancho sem recompilar.
 
