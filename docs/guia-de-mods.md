@@ -302,6 +302,9 @@ RegisterHook("/Script/Pal.PalPlayerController:DamageReactionComponent_ProcessDam
     end)
 ```
 
+Mude **só um campo**: o `NativeDamageValue` e o `DamageRatePerCollision` multiplicam o dano, e mudar os dois conta em dobro. Com
+`bApplyNativeDamageValue`, a taxa é ignorada. Com `bRedirectDamage`, só vale o `RedirectDamageValue`.
+
 Só campos numéricos simples. Mudar texto ou lista dentro de um gancho já nos custou o chat e uma queda.
 
 ### Cuidados
@@ -621,7 +624,9 @@ Um ponteiro errado em C++ encerra o servidor, e `try/catch` **não** segura isso
    }
    ```
 
-2. **Não guarde objetos do jogo** entre uma chamada e outra. Guarde o UID.
+2. **Não guarde objetos do jogo** entre uma chamada e outra. Guarde o UID. Não peça um número de série para o objeto:
+   `FUObjectArray::AllocateSerialNumber` **derruba o servidor** nesta versão, e com ela tudo o que a chama. Para saber se
+   ainda é o mesmo objeto, confira o lugar na lista (como no `vivo()` acima) e o nome: outro objeto no mesmo lugar tem outro nome.
 3. **`try/catch` em volta do seu código**, para as exceções do C++. Uma que escape para o jogo também derruba, e uma que
    atravesse de um `.so` para outro também: trate dentro do mod que a lançou.
 4. **Faltou um campo ou função? O gancho não é instalado**, e o log diz qual foi.
@@ -746,6 +751,7 @@ Trocar modelo, textura ou som é mod de **cliente**: cada jogador precisa instal
 | Função | Problema |
 |---|---|
 | `SpawnCharacterForCutscene` | **derruba o servidor** |
+| `FUObjectArray::AllocateSerialNumber` (C++) | **derruba o servidor**; veja [Não existe `pcall`](#não-existe-pcall) |
 | `DisposeSelf_ServerInternal` em construção | deixa um objeto órfão; **o servidor cai depois** |
 | `BeginDeferredActorSpawnFromClass` com posição vazia | **derruba o servidor** |
 | `SendScreenLogToClient`, `RequestSpawnMonsterForPlayer` | vazias nesta versão: não fazem nada |

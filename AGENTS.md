@@ -249,6 +249,7 @@ Forbidden calls:
 | Call | Effect |
 |---|---|
 | `SpawnCharacterForCutscene` | crash |
+| `FUObjectArray::AllocateSerialNumber` (C++), or anything that calls it | crash; compare index + object name instead |
 | `DisposeSelf_ServerInternal` on buildings | orphan object, later crash |
 | `BeginDeferredActorSpawnFromClass` with an empty transform | crash |
 | `SendScreenLogToClient`, `RequestSpawnMonsterForPlayer` | no-op in Shipping |

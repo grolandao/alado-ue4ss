@@ -3,6 +3,11 @@
 Formato do [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/); versões no estilo
 [SemVer](https://semver.org/lang/pt-BR/).
 
+## [Não lançado]
+
+- Guia: `FUObjectArray::AllocateSerialNumber` derruba o servidor, e o que usar no lugar. O binário não muda.
+- Guia: quais campos do golpe mudam o dano, e por que mudar só um.
+
 ## [1.0.0] - 2026-12-29
 
 Primeira versão pública. É a versão final usada na produção do Domínio Alado, para o **Palworld 1.1.1** (servidor
