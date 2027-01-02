@@ -703,8 +703,16 @@ objdump -d -M intel --start-address=0x7d2c050 --stop-address=0x7d2c150 PalServer
 
 ## 12. Mudar as tabelas do jogo com um pak
 
-Drops, baús, níveis de base e receitas ficam em `DataTables`. O UE4SS lê, mas não edita com segurança. O caminho é um
-arquivo `.pak` com a tabela alterada, só no servidor:
+Drops, baús e receitas ficam em `DataTables`. Pelo Lua não dá para editar com segurança. Há dois caminhos:
+
+- **Mod em C++, na memória**: percorra `UDataTable::GetRowMap()` e troque o valor no lugar, sem criar nem apagar linhas. Não
+  precisa de pak, não se refaz a cada atualização e dá para voltar ao original sem reiniciar, se você guardar os valores de
+  antes. Assim o [alado-progresso](https://github.com/grolandao/alado-progresso) tira as esferas dos baús: o jogo lê a tabela
+  na hora em que o baú nasce.
+- **Arquivo `.pak`** com a tabela alterada, só no servidor, como abaixo.
+
+Nos dois, **confira o resultado no jogo**, não só a tabela: nem tudo é lido dela na hora. Mudar as bases por nível, por
+exemplo, não funcionou para nós.
 
 1. **Extraia** a tabela do pak do jogo com o [repak](https://github.com/trumank/repak):
 

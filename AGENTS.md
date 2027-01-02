@@ -45,7 +45,7 @@ not_supported: [game client, Windows server, Windows DLL mods, any other game bu
 | write a C++ mod | sections 4, 8; `exemplos/OlaNativo/` | copy of that dir |
 | cancel/block a game action | section 8 (Lua cannot cancel) | C++ mod |
 | find a class/function/field | section 4 | - |
-| change game tables (drops, chests, levels) | `docs/guia-de-mods.md` §12 (pak built with `repak`) | outside this repo |
+| change game tables (drops, chests, levels) | `docs/guia-de-mods.md` §12 (C++: edit `UDataTable::GetRowMap()` values in place; or a pak built with `repak`) | outside this repo |
 | crash / `sinal 11` | section 9 | - |
 | game updated, addresses broken | section 10; `docs/atualizar-palworld.md` | `config/UE4SS_Addresses.ini`, `scripts/verificar.sh`, docs |
 | change UE4SS itself | section 11; `docs/correcoes.md` | `patches/` |
